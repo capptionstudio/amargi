@@ -1,5 +1,7 @@
 import './style.css';
 import { sb, configurado } from './supabase.js';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -57,7 +59,7 @@ async function abrir(){if(BUSY)return;BUSY=true;const k=dk(NOW());
     if(D.ap[k])return;
     let it,src=null;const sp=D.esp.find(x=>x.md===k.slice(5));
     if(sp)it={t:'especial',ti:sp.titulo,tx:sp.texto};
-    else if(D.cajitas.length){src=D.cajitas[0];it={id:src.id,t:src.tipo,ti:src.titulo,tx:src.texto,x:src.x,y:src.y,audio:src.audio_path||null};
+    else if(D.cajitas.length){src=D.cajitas[0];it={id:src.id,t:src.tipo,ti:src.titulo,tx:src.texto,x:src.x,y:src.y,lat:src.lat,lng:src.lng,audio:src.audio_path||null};
       if(src.tipo==='pista'){const s=D.sal;if(s&&!s.revelada&&s.mostradas<s.pistas.length){it.tx=s.pistas[s.mostradas];it.ti=`Pista ${s.mostradas+1} de la próxima salida`}else{it.t='carta';it.ti='Pista en pausa';it.tx='No hay ninguna salida sorpresa en camino... por ahora.'}}}
     else{const arch=Object.values(D.ap).filter(x=>['carta','recuerdo','audio','especial'].includes(x.t)&&!x.arch);
       it=arch.length?{...arch[Math.floor(Math.random()*arch.length)],arch:true}:{t:'carta',ti:'Hoy no hay cajita nueva',tx:'Marcos se quedó sin ideas por hoy. Reclamale.'}}
@@ -66,7 +68,7 @@ async function abrir(){if(BUSY)return;BUSY=true;const k=dk(NOW());
     else{
       const jobs=[];
       if(src)jobs.push(sb.from('cajitas').update({usada:true}).eq('id',src.id));
-      if(it.t==='recuerdo'&&!it.arch&&it.x!=null)jobs.push(sb.from('lugares').insert({nombre:it.ti,nota:it.tx,x:it.x,y:it.y,fecha:k,cajita_id:it.id||null}));
+      if(it.t==='recuerdo'&&!it.arch&&(it.x!=null||it.lat!=null))jobs.push(sb.from('lugares').insert({nombre:it.ti,nota:it.tx,x:it.x??null,y:it.y??null,lat:it.lat??null,lng:it.lng??null,fecha:k,cajita_id:it.id||null}));
       if(it.t==='vale'&&!it.arch)jobs.push(sb.from('vales').insert({para:'ella',titulo:it.ti,texto:it.tx}));
       if(src&&src.tipo==='pista'&&it.t==='pista')jobs.push(sb.from('salidas').update({mostradas:D.sal.mostradas+1}).eq('id',D.sal.id));
       jobs.push(sb.from('avisos').insert({para:'marcos',texto:`Abrió la cajita de hoy: ${it.ti}`}));
@@ -110,7 +112,7 @@ function salidaSvg(){const s=D.sal;if(!s)return '';
 function pinsSvg(){return D.lug.map(p=>{const im=photo(p),X=p.x,Y=p.y,id=p.id.replace(/[^a-z0-9]/gi,'');
   return im?`<g class="pin" data-pin="${p.id}" role="button" aria-label="${esc(p.nombre)}"><clipPath id="cp${id}"><circle cx="${X}" cy="${Y-30}" r="18"/></clipPath><ellipse cx="${X}" cy="${Y+2}" rx="9" ry="3" fill="#000" opacity=".18"/><path d="M${X} ${Y}l-8-13h16Z" fill="var(--acc)"/><circle cx="${X}" cy="${Y-30}" r="21.5" fill="var(--acc)"/><image href="${esc(im)}" x="${X-18}" y="${Y-48}" width="36" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#cp${id})"/></g>`
    :`<g class="pin" data-pin="${p.id}" role="button" aria-label="${esc(p.nombre)}"><ellipse cx="${X}" cy="${Y+3}" rx="9" ry="3" fill="#000" opacity=".18"/><path d="M${X} ${Y}c-9-12-13-18-13-24a13 13 0 0 1 26 0c0 6-4 12-13 24Z" fill="var(--acc)"/><circle cx="${X}" cy="${Y-24}" r="5" fill="#fff"/></g>`}).join('')}
-function mapa(){const s=D.sal;let h=`<div class="top" style="margin-bottom:12px"><div><small>${D.lug.length} ${D.lug.length===1?'lugar':'lugares'} juntos</small><h1>Nuestro mapa</h1></div></div>`;
+function mapa(){if(MT)return mapaReal();const s=D.sal;let h=`<div class="top" style="margin-bottom:12px"><div><small>${D.lug.length} ${D.lug.length===1?'lugar':'lugares'} juntos</small><h1>Nuestro mapa</h1></div></div>`;
   if(ADD)h+=`<div class="addhint"><span>Tocá el mapa donde querés el lugar nuevo</span><button class="ghost" id="addcancel">Cancelar</button></div>`;
   h+=`<div class="map${ADD?' adding':''}"><svg viewBox="0 0 360 460" id="msvg" role="img" aria-label="Mapa con nuestros lugares">${mapBase()}${salidaSvg()}${pinsSvg()}</svg></div>`;
   h+=`<div class="row" style="margin-top:12px"><button class="cta" id="addplace">+ Agregar lugar</button><button class="ghost" id="mkvideo" ${D.lug.length?'':'disabled'}>Video resumen</button></div>`;
@@ -119,9 +121,69 @@ function mapa(){const s=D.sal;let h=`<div class="top" style="margin-bottom:12px"
   const P=[...D.lug].reverse();
   h+=`<div class="list">${P.length?P.map(p=>{const im=photo(p);return `<button class="item" data-pin="${p.id}">${im?`<img class="thumb" src="${esc(im)}" alt="">`:'<span class="dot">♥</span>'}<div>${esc(p.nombre)}<small>${fdate(p.fecha)}${im?'':' · sin foto'}</small></div></button>`}).join(''):'<p class="empty">Todavía no hay lugares. Agregá el primero.</p>'}</div>`;
   return h}
-function placeForm(){return `<form id="fpl" class="frm"><h2>Lugar nuevo</h2><label>Nombre<input name="name" required maxlength="60" placeholder="Ej: La pizzería de la esquina"></label><label>Qué pasó acá<textarea name="note" rows="3" maxlength="300"></textarea></label><label class="filebtn ghost">Adjuntar foto<input type="file" accept="image/*" name="ph" hidden></label><small id="phname" style="color:var(--soft)"></small><button class="cta">Guardar lugar</button></form>`}
+function mapaReal(){const s=D.sal,n=D.lug.length;let h=`<div class="top" style="margin-bottom:12px"><div><small>${n} ${n===1?'lugar':'lugares'} juntos</small><h1>Nuestro mapa</h1></div></div>`;
+  if(ADD)h+=`<div class="addhint"><span>Tocá el mapa donde fue</span><button class="ghost" id="addcancel">Cancelar</button></div>`;
+  h+=`<div id="mapslot" class="rmap"></div><div class="row" style="margin-top:12px"><button class="cta" id="addplace">+ Agregar lugar</button><button class="ghost" id="mkvideo" ${n?'':'disabled'}>Video resumen</button></div>`;
+  if(s&&s.revelada)h+=`<div class="card" style="margin-top:16px"><span class="tag">Próxima salida · revelada</span><h2>${esc(s.titulo)}</h2><p class="hand">${esc(s.texto)}</p><button class="cta" id="yafuimos">Ya fuimos: sumarlo al mapa</button></div>`;
+  else if(s&&s.mostradas&&D.role==='ella')h+=`<div class="card" style="margin-top:16px"><span class="tag">Próxima salida sorpresa · ${s.mostradas} de ${s.pistas.length} pistas</span><ul class="clues">${s.pistas.slice(0,s.mostradas).map(c=>`<li class="hand">${esc(c)}</li>`).join('')}</ul><small style="color:var(--soft)">Cada pista achica la zona amarilla del mapa.</small></div>`;
+  const P=[...D.lug].reverse();
+  h+=`<div class="list">${P.length?P.map(p=>{const im=photo(p);return `<button class="item" data-pin="${p.id}">${im?`<img class="thumb" src="${esc(im)}" alt="">`:'<span class="dot">♥</span>'}<div>${esc(p.nombre)}<small>${fdate(p.fecha)}${hasLL(p)?'':' · sin ubicar'}${im?'':' · sin foto'}</small></div></button>`}).join(''):'<p class="empty">Todavía no hay lugares. Agregá el primero.</p>'}</div>`;
+  return h}
+function placeForm(){if(MT)return placeFormReal();return `<form id="fpl" class="frm"><h2>Lugar nuevo</h2><label>Nombre<input name="name" required maxlength="60" placeholder="Ej: La pizzería de la esquina"></label><label>Qué pasó acá<textarea name="note" rows="3" maxlength="300"></textarea></label><label class="filebtn ghost">Adjuntar foto<input type="file" accept="image/*" name="ph" hidden></label><small id="phname" style="color:var(--soft)"></small><button class="cta">Guardar lugar</button></form>`}
+function placeFormReal(){const ok=NEWP&&NEWP.lat!=null;return `<form id="fpl" class="frm"><h2>Lugar nuevo</h2>${ok?`<p class="hint">Ubicación: ${esc(NEWP.label||'elegida')}</p>`:`<label>¿Dónde fue?${picker('fpl')}</label><div class="row"><button type="button" class="ghost" id="markmap">Marcar en el mapa</button><button type="button" class="ghost" id="geome">Estoy acá</button></div>`}<label>Nombre<input name="name" required maxlength="60" placeholder="Ej: La pizzería de la esquina"></label><label>Qué pasó acá<textarea name="note" rows="3" maxlength="300"></textarea></label><label class="filebtn ghost">Adjuntar foto<input type="file" accept="image/*" name="ph" hidden></label><small id="phname" style="color:var(--soft)"></small><button class="cta">Guardar lugar</button></form>`}
 function pinSheet(id){const p=D.lug.find(x=>x.id===id);if(!p)return;const im=photo(p);
-  sheet(`${im?`<img class="phbig" src="${esc(im)}" alt="">`:''}<span class="tag">${fdate(p.fecha)}</span><h2>${esc(p.nombre)}</h2><p class="hand">${esc(p.nota)}</p><div class="row"><label class="ghost filebtn">${im?'Cambiar foto':'Agregar foto'}<input type="file" accept="image/*" data-phfor="${p.id}" hidden></label><button class="ghost" data-phdel="${p.id}">Borrar lugar</button></div>`)}
+  sheet(`${im?`<img class="phbig" src="${esc(im)}" alt="">`:''}<span class="tag">${fdate(p.fecha)}</span><h2>${esc(p.nombre)}</h2><p class="hand">${esc(p.nota)}</p><div class="row"><label class="ghost filebtn">${im?'Cambiar foto':'Agregar foto'}<input type="file" accept="image/*" data-phfor="${p.id}" hidden></label>${MT?`<button class="ghost" data-ubicar="${p.id}">${hasLL(p)?'Cambiar ubicación':'Ubicar en el mapa'}</button>`:''}<button class="ghost" data-phdel="${p.id}">Borrar lugar</button></div>`)}
+
+
+/* ---------- Mapa real (MapTiler + MapLibre) ---------- */
+const MT=import.meta.env.VITE_MAPTILER_KEY||'';
+const MTS=import.meta.env.VITE_MAPTILER_STYLE||'pastel';
+const STYLE=`https://api.maptiler.com/maps/${MTS}/style.json?key=${MT}`;
+const CENTER=[-58.44,-34.61];
+let MAP=null,MAPEL=null,MARKS=[],MAPFIT=false;const GEO={};
+const hasLL=p=>p&&p.lat!=null&&p.lng!=null;
+function ensureMap(){if(MAPEL)return;MAPEL=document.createElement('div');MAPEL.className='rmap';
+  MAP=new maplibregl.Map({container:MAPEL,style:STYLE,center:CENTER,zoom:11,attributionControl:{compact:true}});
+  MAP.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
+  const logo=document.createElement('a');logo.href='https://www.maptiler.com';logo.target='_blank';logo.rel='noopener';logo.className='mtlogo';logo.innerHTML='<img src="https://api.maptiler.com/resources/logo.svg" alt="MapTiler">';MAPEL.appendChild(logo);
+  MAP.on('load',()=>{MAP.addSource('zona',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+    MAP.addLayer({id:'zona-f',type:'fill',source:'zona',paint:{'fill-color':'#ffd23f','fill-opacity':0.22}});
+    MAP.addLayer({id:'zona-l',type:'line',source:'zona',paint:{'line-color':'#d23a6f','line-width':2,'line-dasharray':[2,2]}});
+    drawMapData(!MAPFIT);MAPFIT=true});
+  MAP.on('click',e=>{if(!ADD)return;NEWP={lat:e.lngLat.lat,lng:e.lngLat.lng,label:'Punto marcado en el mapa'};ADD=false;MAPEL.classList.remove('adding');render();sheet(placeForm())})}
+function mountMap(){ensureMap();const slot=$('mapslot');if(!slot)return;slot.replaceWith(MAPEL);MAPEL.classList.toggle('adding',ADD);requestAnimationFrame(()=>{MAP.resize();if(MAP.loaded()){drawMapData(!MAPFIT);MAPFIT=true}})}
+function circle(lng,lat,r,n=56){const c=[],dLat=r/111320,dLng=r/(111320*Math.cos(lat*Math.PI/180));for(let i=0;i<=n;i++){const t=i/n*2*Math.PI;c.push([lng+dLng*Math.cos(t),lat+dLat*Math.sin(t)])}return c}
+function zonas(s){const out=[];for(let i=0;i<s.mostradas;i++){const r=Math.max(250,3000*Math.pow(.55,i)),ang=i*2.1,off=r*.35;out.push({lng:s.lng+off*Math.cos(ang)/(111320*Math.cos(s.lat*Math.PI/180)),lat:s.lat+off*Math.sin(ang)/111320,r})}return out}
+function pinEl(p){const el=document.createElement('button');el.className='rpin';el.type='button';el.setAttribute('aria-label',p.nombre);const im=photo(p);
+  if(im){const s=document.createElement('span');s.className='rph';s.style.backgroundImage=`url("${im}")`;el.appendChild(s)}
+  else el.innerHTML='<svg viewBox="-14 -40 28 42" width="30" height="44" aria-hidden="true"><path d="M0 0c-9-12-13-18-13-24a13 13 0 0 1 26 0c0 6-4 12-13 24Z" fill="#d23a6f" stroke="#fff" stroke-width="2"/><circle cx="0" cy="-24" r="5" fill="#fff"/></svg>';
+  el.addEventListener('click',ev=>{ev.stopPropagation();pinSheet(p.id)});return el}
+function drawMapData(fit){if(!MAP)return;MARKS.forEach(m=>m.remove());MARKS=[];
+  D.lug.filter(hasLL).forEach(p=>MARKS.push(new maplibregl.Marker({element:pinEl(p),anchor:'bottom'}).setLngLat([p.lng,p.lat]).addTo(MAP)));
+  const s=D.sal,feats=[],pts=D.lug.filter(hasLL).map(p=>[p.lng,p.lat]);
+  if(s&&hasLL(s)){
+    if(s.revelada||D.role==='marcos'){const st=document.createElement('div');st.className='rstar'+(s.revelada?'':' dim');st.innerHTML='<svg viewBox="-16 -16 32 32" width="34" height="34" aria-hidden="true"><path d="M0-14l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1Z" fill="#ffd23f" stroke="#121212" stroke-width="1.5"/></svg>';MARKS.push(new maplibregl.Marker({element:st}).setLngLat([s.lng,s.lat]).addTo(MAP));pts.push([s.lng,s.lat])}
+    else{const z=zonas(s);z.forEach(c=>feats.push({type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[circle(c.lng,c.lat,c.r)]}}));if(z[0])circle(z[0].lng,z[0].lat,z[0].r,8).forEach(q=>pts.push(q))}}
+  const src=MAP.getSource('zona');if(src)src.setData({type:'FeatureCollection',features:feats});
+  if(fit&&pts.length){if(pts.length===1)MAP.jumpTo({center:pts[0],zoom:14});else{const b=pts.reduce((b,p)=>b.extend(p),new maplibregl.LngLatBounds(pts[0],pts[0]));MAP.fitBounds(b,{padding:60,maxZoom:15,duration:0})}}}
+async function geocode(qs){const c=MAP?MAP.getCenter():{lng:CENTER[0],lat:CENTER[1]};
+  const r=await fetch(`https://api.maptiler.com/geocoding/${encodeURIComponent(qs)}.json?key=${MT}&language=es&country=ar&limit=6&proximity=${c.lng},${c.lat}`);if(!r.ok)throw new Error('geocoding '+r.status);
+  const j=await r.json();return (j.features||[]).map(f=>({name:f.text||f.place_name,full:f.place_name||f.text,lng:f.center[0],lat:f.center[1]}))}
+function picker(f,ph){const m=MM[f];return `<div class="picker"><input class="geoq" data-geoq="${f}" placeholder="${ph||'Buscá una dirección, un barrio o un lugar'}" autocomplete="off"><div class="georesults" id="gr-${f}"></div><p class="hint" id="gl-${f}">${m&&m.label?'Elegido: '+esc(m.label):''}</p></div>`}
+const where=f=>MT?picker(f):miniMap(f);
+document.addEventListener('input',e=>{const i=e.target;if(!i.dataset||!i.dataset.geoq)return;const f=i.dataset.geoq,v=i.value.trim();clearTimeout(GEO.t);
+  if(v.length<3){const b=$('gr-'+f);if(b)b.innerHTML='';return}
+  GEO.t=setTimeout(async()=>{try{const r=await geocode(v);GEO[f]=r;const box=$('gr-'+f);if(box)box.innerHTML=r.length?r.map((x,k)=>`<button type="button" class="georow" data-geopick="${f}~${k}"><b>${esc(x.name)}</b><small>${esc(x.full)}</small></button>`).join(''):'<p class="hint">No encontré nada. Probá con calle y altura, o el barrio.</p>'}catch(err){console.error(err);toast('No pude buscar la dirección')}},350)});
+async function geoPick(f,x){MM[f]={lat:x.lat,lng:x.lng,label:x.full,name:x.name};const box=$('gr-'+f);if(box)box.innerHTML='';const l=$('gl-'+f);if(l)l.textContent='Elegido: '+x.full;
+  const inp=document.querySelector(`[data-geoq="${f}"]`);if(inp)inp.value=x.name;
+  if(f==='fpl'){NEWP={lat:x.lat,lng:x.lng,label:x.full};const nm=document.querySelector('#fpl input[name=name]');if(nm&&!nm.value)nm.value=x.name}
+  if(f.startsWith('ub-')){const id=f.slice(3);await q(sb.from('lugares').update({lat:x.lat,lng:x.lng}).eq('id',id));closeSheet();MAPFIT=false;await reload();if(MAP)MAP.flyTo({center:[x.lng,x.lat],zoom:15});toast('Ubicado en el mapa')}}
+async function realBg(P){return new Promise(res=>{const el=document.createElement('div');el.style.cssText='position:fixed;left:-10000px;top:0;width:648px;height:828px';document.body.appendChild(el);let done=false;
+  const end=v=>{if(done)return;done=true;res(v)};
+  const m=new maplibregl.Map({container:el,style:STYLE,interactive:false,attributionControl:false,preserveDrawingBuffer:true,center:CENTER,zoom:11});
+  m.on('load',()=>{const pts=P.map(p=>[p.lng,p.lat]);if(pts.length===1)m.jumpTo({center:pts[0],zoom:14});else{const b=pts.reduce((b,p)=>b.extend(p),new maplibregl.LngLatBounds(pts[0],pts[0]));m.fitBounds(b,{padding:110,maxZoom:15,duration:0})}
+    m.once('idle',()=>{try{const c=document.createElement('canvas');c.width=648;c.height=828;c.getContext('2d').drawImage(m.getCanvas(),0,0,648,828);const pos=Object.fromEntries(P.map(p=>{const q=m.project([p.lng,p.lat]);return [p.id,{x:q.x,y:q.y}]}));end({img:c,pos})}catch(err){console.error(err);end(null)}finally{m.remove();el.remove()}})});
+  setTimeout(()=>{end(null)},20000)})}
 
 /* ---------- Video resumen ---------- */
 const ease=x=>1-Math.pow(1-Math.max(0,Math.min(1,x)),3);
@@ -134,14 +196,14 @@ function drawMapC(c){c.fillStyle='#e8f4fd';c.fillRect(0,0,360,460);c.fillStyle='
 function drawPinC(c,p,im,s){c.save();c.translate(p.x,p.y);c.scale(s,s);c.fillStyle='#d23a6f';
   if(im){c.beginPath();c.moveTo(-8,-13);c.lineTo(8,-13);c.lineTo(0,0);c.fill();c.beginPath();c.arc(0,-30,21.5,0,7);c.fill();c.save();c.beginPath();c.arc(0,-30,18,0,7);c.clip();cover(c,im,-18,-48,36,36);c.restore()}
   else{c.fill(new Path2D('M0 0c-9-12-13-18-13-24a13 13 0 0 1 26 0c0 6-4 12-13 24Z'));c.fillStyle='#fff';c.beginPath();c.arc(0,-24,5,0,7);c.fill()}c.restore()}
-function vframe(c,t,P,imgs,T0,PER){const W=720,H=1280,SER='"Young Serif", Georgia, serif',SAN='Nunito, system-ui, sans-serif';
+function vframe(c,t,P,imgs,T0,PER,BG){const W=720,H=1280,SER='"Young Serif", Georgia, serif',SAN='Nunito, system-ui, sans-serif';
   c.textAlign='center';c.fillStyle='#dbeefe';c.fillRect(0,0,W,H);c.fillStyle='rgba(255,210,63,.45)';c.beginPath();c.arc(W/2,660,330,0,7);c.fill();
   c.globalAlpha=ease(t/.7);c.fillStyle='#121212';c.font='96px '+SER;c.fillText('AMARGI',W/2,150);c.font='700 38px '+SAN;c.fillStyle='#4a5a6a';c.fillText('Nuestro mapa',W/2,206);
-  c.globalAlpha=ease((t-.5)/.8);c.save();c.translate(36,250);c.scale(1.8,1.8);rrPath(c,0,0,360,460,14);c.clip();drawMapC(c);
+  c.globalAlpha=ease((t-.5)/.8);c.save();c.translate(36,250);c.scale(1.8,1.8);rrPath(c,0,0,360,460,14);c.clip();if(BG)c.drawImage(BG.img,0,0,360,460);else drawMapC(c);
   const sh=P.filter((p,i)=>t>=T0+i*PER);
   if(sh.length>1){c.strokeStyle='#121212';c.lineWidth=2;c.setLineDash([5,6]);c.beginPath();sh.forEach((p,i)=>i?c.lineTo(p.x,p.y-18):c.moveTo(p.x,p.y-18));c.stroke();c.setLineDash([])}
   P.forEach((p,i)=>{const st=T0+i*PER;if(t>=st)drawPinC(c,p,imgs[p.id],ease((t-st)/.35))});
-  c.restore();c.globalAlpha=1;
+  c.restore();if(BG){c.textAlign='left';c.fillStyle='#4a5a6a';c.font='600 17px Nunito, sans-serif';c.fillText('© MapTiler © OpenStreetMap contributors',40,1102);c.textAlign='center'}c.globalAlpha=1;
   const i=Math.floor((t-T0)/PER);if(i>=0&&i<P.length){const p=P[i],lt=t-T0-i*PER,y=1300-ease(lt/.35)*310+(lt>PER-.25?ease((lt-PER+.25)/.25)*310:0),im=imgs[p.id];
     c.save();c.shadowColor='rgba(0,0,0,.2)';c.shadowBlur=30;c.fillStyle='#fff';rrPath(c,30,y,660,260,28);c.fill();c.restore();let tx=64;
     if(im){c.save();rrPath(c,50,y+20,220,220,20);c.clip();cover(c,im,50,y+20,220,220);c.restore();tx=300}
@@ -152,7 +214,9 @@ async function makeVideo(){const ov=$('vid'),vb=$('vbody');ov.classList.add('on'
   const cv=document.createElement('canvas');cv.width=720;cv.height=1280;
   if(!cv.captureStream||!window.MediaRecorder){vb.innerHTML='<p class="empty">Este navegador no puede armar videos. Probá desde Chrome o Safari actualizado.</p>';return}
   vb.innerHTML='';const info=document.createElement('p');info.className='hint';info.textContent='Armando el video... dejá la pantalla abierta.';const bar=document.createElement('div');bar.className='bar';bar.innerHTML='<i></i>';cv.className='vcanvas';vb.append(info,bar,cv);
-  const P=D.lug.slice(-14),imgs={};
+  let P=MT?D.lug.filter(hasLL).slice(-14):D.lug.slice(-14),imgs={},BG=null;
+  if(!P.length){vb.innerHTML='<p class="empty">Para el video, ubicá al menos un lugar en el mapa.</p>';return}
+  if(MT){info.textContent='Preparando el mapa...';BG=await realBg(P);if(!BG){vb.innerHTML='<p class="empty">No pude cargar el mapa para el video. Probá de nuevo.</p>';return}P=P.map(p=>({...p,x:BG.pos[p.id].x/1.8,y:BG.pos[p.id].y/1.8}));info.textContent='Armando el video... dejá la pantalla abierta.'}
   await Promise.all(P.map(p=>new Promise(r=>{const u=photo(p);if(!u)return r();const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{imgs[p.id]=im;r()};im.onerror=r;im.src=u})));
   try{await document.fonts.ready}catch(e){}
   const mime=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(m=>{try{return MediaRecorder.isTypeSupported(m)}catch(e){return false}})||'';
@@ -160,8 +224,8 @@ async function makeVideo(){const ov=$('vid'),vb=$('vbody');ov.classList.add('on'
   const ctx=cv.getContext('2d'),T0=1.6,PER=1.6,TOT=T0+P.length*PER+2.6;
   let rec;try{rec=new MediaRecorder(cv.captureStream(30),mime?{mimeType:mime,videoBitsPerSecond:5e6}:{})}catch(e){vb.innerHTML='<p class="empty">No se pudo grabar el video en este navegador.</p>';return}
   const chunks=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-  vframe(ctx,0,P,imgs,T0,PER);rec.start(250);const st=performance.now();
-  await new Promise(res=>{const f=()=>{if(!ov.classList.contains('on'))return res();const t=(performance.now()-st)/1000;vframe(ctx,Math.min(t,TOT),P,imgs,T0,PER);bar.firstChild.style.width=Math.min(100,t/TOT*100)+'%';t<TOT?requestAnimationFrame(f):res()};f()});
+  vframe(ctx,0,P,imgs,T0,PER,BG);rec.start(250);const st=performance.now();
+  await new Promise(res=>{const f=()=>{if(!ov.classList.contains('on'))return res();const t=(performance.now()-st)/1000;vframe(ctx,Math.min(t,TOT),P,imgs,T0,PER,BG);bar.firstChild.style.width=Math.min(100,t/TOT*100)+'%';t<TOT?requestAnimationFrame(f):res()};f()});
   const stopped=new Promise(r=>rec.onstop=r);rec.stop();await stopped;
   if(!ov.classList.contains('on'))return;
   const blob=new Blob(chunks,{type:mime||'video/webm'}),url=URL.createObjectURL(blob);VBLOB={blob,ext,url};
@@ -186,10 +250,10 @@ function panel(){const L=D.avisos.filter(l=>l.para==='marcos').slice(0,10),pend=
   h+=`<div class="card news"><span class="tag">La cajita de hoy</span><p>${hoyIt?`Ya la abrió: <b>${esc(hoyIt.ti)}</b>`:`Todavía no la abrió. ${D.cajitas.length?`Le toca: <b>${esc(D.cajitas[0].tipo==='pista'?'una pista de la salida':D.cajitas[0].titulo)}</b>`:'La cola está vacía: le va a tocar un recuerdo al azar.'}`}</p></div>`;
   h+=`<div class="sec" style="margin-top:6px"><h2>Avisos</h2><small>${L.length}</small></div><div class="list">${L.length?L.map(l=>`<div class="item"><span class="dot" style="background:var(--sup);color:var(--blk)">!</span><div>${esc(l.texto)}<small>${ago(l.created_at)}</small></div></div>`).join(''):'<p class="empty">Sin avisos. Todo tranqui.</p>'}</div>`;
   if(pend.length)h+=`<div class="sec"><h2>Turnos para confirmar</h2></div><div class="list">${pend.map(t=>`<div class="ticket"><b>${esc(SV[t.servicio])}</b><span>${fdate(t.fecha)} · ${esc(t.franja)}</span><div class="row" style="margin-top:8px"><button class="cta" data-tok="${t.n}">Confirmar</button><button class="ghost" data-tprop="${t.n}">Proponer otro</button></div>${TU.prop===t.n?propList(t):''}</div>`).join('')}</div>`;
-  h+=`<div class="sec"><h2>Cargar cajita</h2><small>${D.cajitas.length} en cola</small></div><form class="card frm" id="fq"><label>Tipo<select name="t">${['carta','recuerdo','vale','audio'].map(t=>`<option value="${t}">${lab[t]}</option>`).join('')}</select></label><label>Título<input name="ti" required maxlength="80"></label><label>Texto<textarea name="tx" rows="3" maxlength="500"></textarea></label><label class="filebtn ghost">Si es un audio: adjuntar archivo<input type="file" accept="audio/*" name="au" hidden></label><small id="auname" class="hint"></small><p class="hint">Si es un recuerdo, tocá el mapa para marcar el lugar.</p>${miniMap('fq')}<button class="cta">Sumar a la cola</button></form>`;
+  h+=`<div class="sec"><h2>Cargar cajita</h2><small>${D.cajitas.length} en cola</small></div><form class="card frm" id="fq"><label>Tipo<select name="t">${['carta','recuerdo','vale','audio'].map(t=>`<option value="${t}">${lab[t]}</option>`).join('')}</select></label><label>Título<input name="ti" required maxlength="80"></label><label>Texto<textarea name="tx" rows="3" maxlength="500"></textarea></label><label class="filebtn ghost">Si es un audio: adjuntar archivo<input type="file" accept="audio/*" name="au" hidden></label><small id="auname" class="hint"></small><p class="hint">Si es un recuerdo, ${MT?'buscá dónde fue':'tocá el mapa para marcar el lugar'}.</p>${where('fq')}<button class="cta">Sumar a la cola</button></form>`;
   h+=`<div class="list">${D.cajitas.slice(0,10).map((c,i)=>`<div class="item"><span class="dot">${i+1}</span><div>${esc(c.tipo==='pista'?'Pista de la salida':c.titulo)}<small>${lab[c.tipo]}${c.tipo==='audio'&&!c.audio_path?' · sin archivo':''}</small></div>${c.tipo==='pista'?'':`<button class="ghost" data-qdel="${c.id}">Sacar</button>`}</div>`).join('')}${D.cajitas.length>10?`<p class="hint">y ${D.cajitas.length-10} más...</p>`:''}</div>`;
   h+=`<div class="sec"><h2>Fechas especiales</h2></div><div class="list">${D.esp.map(x=>`<div class="item"><span class="dot" style="font-size:11px">${x.md.slice(3)}/${x.md.slice(0,2)}</span><div>${esc(x.titulo)}<small>${esc(x.texto)}</small></div><button class="ghost" data-spdel="${x.id}">Borrar</button></div>`).join('')}</div><form class="card frm" id="fsp" style="margin-top:10px"><label>Fecha<input type="date" name="d" required></label><label>Título<input name="ti" required maxlength="60" placeholder="Ej: Su cumple"></label><label>Mensaje<textarea name="tx" rows="2" maxlength="400"></textarea></label><button class="cta">Agregar fecha</button></form>`;
-  h+=`<div class="sec"><h2>Próxima salida</h2></div>${s?`<div class="card"><b>${esc(s.titulo)}</b><p class="hint">${s.revelada?'Ya revelada: está en el mapa.':`${s.mostradas} de ${s.pistas.length} pistas mostradas. Las pistas salen en las cajitas.`}</p>${s.revelada?'':'<button class="ghost" id="reveal">Revelar ya</button>'}</div>`:'<p class="hint">No hay ninguna en camino.</p>'}<form class="card frm" id="fsa" style="margin-top:10px"><label>Qué es (ella lo ve recién al final)<input name="ti" required maxlength="60"></label><label>Mensaje de la revelación<textarea name="tx" rows="2" maxlength="400"></textarea></label><label>Pistas, una por renglón<textarea name="cl" rows="4" maxlength="800"></textarea></label><p class="hint">Tocá el mapa para marcar dónde es.</p>${miniMap('fsa')}<button class="cta">${s&&!s.revelada?'Reemplazar salida':'Crear salida'}</button></form>`;
+  h+=`<div class="sec"><h2>Próxima salida</h2></div>${s?`<div class="card"><b>${esc(s.titulo)}</b><p class="hint">${s.revelada?'Ya revelada: está en el mapa.':`${s.mostradas} de ${s.pistas.length} pistas mostradas. Las pistas salen en las cajitas.`}</p>${s.revelada?'':'<button class="ghost" id="reveal">Revelar ya</button>'}</div>`:'<p class="hint">No hay ninguna en camino.</p>'}<form class="card frm" id="fsa" style="margin-top:10px"><label>Qué es (ella lo ve recién al final)<input name="ti" required maxlength="60"></label><label>Mensaje de la revelación<textarea name="tx" rows="2" maxlength="400"></textarea></label><label>Pistas, una por renglón<textarea name="cl" rows="4" maxlength="800"></textarea></label><p class="hint">${MT?'Buscá dónde es':'Tocá el mapa para marcar dónde es'}.</p>${where('fsa')}<button class="cta">${s&&!s.revelada?'Reemplazar salida':'Crear salida'}</button></form>`;
   h+=`<div class="sec"><h2>Tu grilla</h2></div><button class="ghost" data-open="turnos">Editar grilla y ver turnos →</button>`;
   return h+archList(k)}
 function propList(t){const out=[];const today=dk(NOW());let d=fromK(t.fecha<today?today:t.fecha);for(let i=0;i<14&&out.length<3;i++,d=addD(d,1)){const k=dk(d);slots(k).forEach((s,j)=>{if(s[1]===1&&out.length<3&&!(k===t.fecha&&s[0]===t.franja))out.push([k,j,s[0]])})}
@@ -204,6 +268,7 @@ guardia:'<path d="M15 3a9 9 0 1 0 6 13A7 7 0 0 1 15 3Z" fill="none" stroke="curr
 function render(){if(!D.me)return;
   const names={hoy:D.role==='marcos'?'Panel':'Hoy',mapa:'Mapa',vales:'Vales',jugar:'Jugar',guardia:'Guardia'};
   $('view').innerHTML={hoy,mapa,vales,jugar,guardia}[tab]();
+  if(MT&&tab==='mapa')mountMap();
   $('nav').innerHTML=Object.keys(names).map(k=>`<button data-tab="${k}" aria-current="${k===tab}"><svg viewBox="0 0 24 24" aria-hidden="true">${ic[k]}</svg>${names[k]}</button>`).join('')}
 function sheet(html){$('sheetc').innerHTML=html+`<div class="row" style="margin-top:14px"><button class="ghost" data-close>Cerrar</button></div>`;$('sheet').classList.add('on')}
 const closeSheet=()=>$('sheet').classList.remove('on');
@@ -224,13 +289,17 @@ document.addEventListener('click',act(async e=>{
   if(d.arch){sheet(body(D.ap[d.arch],d.arch));return}
   if(d.pin){pinSheet(d.pin);return}
   if(d.close!==undefined){closeSheet();return}
-  if(t.id==='addplace'){ADD=true;render();return}
-  if(t.id==='addcancel'){ADD=false;render();return}
+  if(d.geopick){const [f,k]=d.geopick.split('~');await geoPick(f,GEO[f][+k]);return}
+  if(t.id==='addplace'){if(MT){NEWP=null;MM.fpl=null;sheet(placeForm())}else{ADD=true;render()}return}
+  if(t.id==='markmap'){closeSheet();ADD=true;render();toast('Tocá el mapa donde fue');return}
+  if(t.id==='geome'){if(!navigator.geolocation){toast('Este celu no comparte la ubicación');return}navigator.geolocation.getCurrentPosition(pos=>{NEWP={lat:pos.coords.latitude,lng:pos.coords.longitude,label:'Donde estás ahora'};sheet(placeForm())},()=>toast('No pude obtener tu ubicación'),{enableHighAccuracy:true,timeout:10000});return}
+  if(d.ubicar){MM['ub-'+d.ubicar]=null;sheet(`<h2>¿Dónde fue?</h2>${picker('ub-'+d.ubicar)}`);return}
+  if(t.id==='addcancel'){ADD=false;if(MAPEL)MAPEL.classList.remove('adding');render();return}
   if(t.id==='mkvideo'){makeVideo();return}
   if(t.id==='vclose'){$('vid').classList.remove('on');return}
   if(t.id==='vagain'){makeVideo();return}
   if(t.id==='vshare'&&VBLOB){try{await navigator.share({files:[VBLOB.file],title:'Nuestro mapa · AMARGI'})}catch(err){}return}
-  if(t.id==='yafuimos'){const s=D.sal;const r=await q(sb.from('lugares').insert({nombre:s.titulo,nota:s.texto,x:s.x,y:s.y,fecha:dk(NOW())}).select().single());await q(sb.from('salidas').update({activa:false}).eq('id',s.id));await aviso(otro(),`Sumó "${s.titulo}" al mapa`);await reload();pinSheet(r.id);toast('Sumado al mapa. ¿Le ponemos foto?');return}
+  if(t.id==='yafuimos'){const s=D.sal;const r=await q(sb.from('lugares').insert({nombre:s.titulo,nota:s.texto,x:s.x??null,y:s.y??null,lat:s.lat??null,lng:s.lng??null,fecha:dk(NOW())}).select().single());await q(sb.from('salidas').update({activa:false}).eq('id',s.id));await aviso(otro(),`Sumó "${s.titulo}" al mapa`);await reload();pinSheet(r.id);toast('Sumado al mapa. ¿Le ponemos foto?');return}
   if(d.phdel){if(!d.sure){d.sure='1';t.textContent='¿Seguro? Tocá de nuevo';return}const p=D.lug.find(x=>x.id===d.phdel);await q(sb.from('lugares').delete().eq('id',d.phdel));if(p&&p.foto_path)await sb.storage.from('medios').remove([p.foto_path]);closeSheet();await reload();toast('Lugar borrado');return}
   if(d.vt){VT=d.vt;render();return}
   if(d.vuse){const v=D.vales.find(x=>x.id===d.vuse);await q(sb.from('vales').update({usado:true}).eq('id',v.id));await aviso(otro(),`${quien()} canjeó el vale: ${v.titulo}`);await reload();toast(D.role==='ella'?'Listo: le avisamos a Marcos':'Listo: le avisamos a ella');return}
@@ -249,20 +318,21 @@ document.addEventListener('change',act(async e=>{const i=e.target;
 document.addEventListener('submit',act(async e=>{e.preventDefault();const f=e.target,fd=new FormData(f),v=k=>String(fd.get(k)||'').trim();if(f.dataset.busy)return;f.dataset.busy='1';
   try{
   if(f.id==='login'){const {error}=await sb.auth.signInWithPassword({email:v('email'),password:String(fd.get('pass')||'')});if(error){$('lerr').textContent='Mail o contraseña incorrectos.';return}await start();return}
-  if(f.id==='fq'){const t=v('t'),row={tipo:t,titulo:v('ti'),texto:v('tx'),orden:Date.now()/1000};if(t==='recuerdo'){const m=MM.fq;if(!m){toast('Marcá el lugar en el mapa');return}row.x=m.x;row.y=m.y}
+  if(f.id==='fq'){const t=v('t'),row={tipo:t,titulo:v('ti'),texto:v('tx'),orden:Date.now()/1000};if(t==='recuerdo'){const m=MM.fq;if(!m){toast(MT?'Elegí dónde fue':'Marcá el lugar en el mapa');return}if(m.lat!=null){row.lat=m.lat;row.lng=m.lng}else{row.x=m.x;row.y=m.y}}
     const au=f.querySelector('input[name=au]').files[0];if(t==='audio'&&au){toast('Subiendo audio...');row.audio_path=await upload(`audios/${uid()}.${(au.name.split('.').pop()||'m4a').toLowerCase()}`,au,au.type||'audio/mpeg')}
     await q(sb.from('cajitas').insert(row));MM.fq=null;await reload();toast('Sumada a la cola');return}
   if(f.id==='fsp'){await q(sb.from('especiales').insert({md:v('d').slice(5),titulo:v('ti'),texto:v('tx')}));await reload();toast('Fecha guardada');return}
-  if(f.id==='fsa'){const m=MM.fsa;if(!m){toast('Marcá en el mapa dónde es');return}const cl=v('cl').split('\n').map(x=>x.trim()).filter(Boolean);
+  if(f.id==='fsa'){const m=MM.fsa;if(!m){toast(MT?'Elegí dónde es':'Marcá en el mapa dónde es');return}const cl=v('cl').split('\n').map(x=>x.trim()).filter(Boolean);
     await q(sb.from('cajitas').delete().eq('tipo','pista').eq('usada',false));if(D.sal)await q(sb.from('salidas').update({activa:false}).eq('id',D.sal.id));
-    await q(sb.from('salidas').insert({titulo:v('ti'),texto:v('tx'),x:m.x,y:m.y,pistas:cl}));
+    await q(sb.from('salidas').insert({titulo:v('ti'),texto:v('tx'),x:m.x??null,y:m.y??null,lat:m.lat??null,lng:m.lng??null,pistas:cl}));
     const queue=D.cajitas.filter(c=>c.tipo!=='pista'),last=queue.length?queue[queue.length-1].orden:Date.now()/1000;
     if(cl.length)await q(sb.from('cajitas').insert(cl.map((_,i)=>{const at=1+i*3;const o=queue[at]?(queue[at-1].orden+queue[at].orden)/2:last+i+1;return {tipo:'pista',titulo:'Pista',texto:'',orden:o}})));
     MM.fsa=null;await reload();toast(cl.length?'Salida creada: las pistas van en las cajitas':'Salida creada');return}
   if(f.id==='fg'){await q(sb.from('guardia').insert({texto:v('tx'),desbloqueo:nextUnlock()}));await reload();toast('Se le abre a las 07:00');return}
   if(f.id==='fv'){await q(sb.from('vales').insert({para:otro(),titulo:v('ti'),texto:v('tx')}));await aviso(otro(),`${quien()} te regaló un vale: ${v('ti')}`);await reload();toast('Vale regalado');return}
-  if(f.id==='fpl'){const file=f.querySelector('input[type=file]').files[0];let path=null;if(file){toast('Subiendo foto...');path=await upload(`fotos/${uid()}.jpg`,await shrink(file),'image/jpeg')}
-    await q(sb.from('lugares').insert({nombre:v('name'),nota:v('note'),x:NEWP.x,y:NEWP.y,fecha:dk(NOW()),foto_path:path}));await aviso(otro(),`${quien()} sumó un lugar al mapa: ${v('name')}`);ADD=false;closeSheet();await reload();toast('Lugar agregado');return}
+  if(f.id==='fpl'){if(!NEWP||(NEWP.lat==null&&NEWP.x==null)){toast('Elegí dónde fue');return}const file=f.querySelector('input[type=file]').files[0];let path=null;if(file){toast('Subiendo foto...');path=await upload(`fotos/${uid()}.jpg`,await shrink(file),'image/jpeg')}
+    const loc=NEWP&&NEWP.lat!=null?{lat:NEWP.lat,lng:NEWP.lng,x:null,y:null}:{x:NEWP?NEWP.x:null,y:NEWP?NEWP.y:null};
+    await q(sb.from('lugares').insert({nombre:v('name'),nota:v('note'),...loc,fecha:dk(NOW()),foto_path:path}));await aviso(otro(),`${quien()} sumó un lugar al mapa: ${v('name')}`);ADD=false;closeSheet();await reload();if(MAP&&loc.lat!=null)MAP.flyTo({center:[loc.lng,loc.lat],zoom:15});toast('Lugar agregado');return}
   if(f.id==='ffood'){const n=v('f');if(n&&!D.cfg.comidas.includes(n))await setCfg('comidas',[...D.cfg.comidas,n]);P.ruleta.init($('pbody'));return}
   }finally{delete f.dataset.busy}
 }));

@@ -48,10 +48,15 @@ git push -u origin main
 ### 5. Instalar en el celu
 Abrí el link de Vercel en Chrome (Android) o Safari (iPhone) → menú → **Agregar a pantalla de inicio**.
 
+## Mapa real (MapTiler)
+1. En Supabase corré `supabase/migrations/002_mapa_real.sql`.
+2. Agregá `VITE_MAPTILER_KEY` (y si querés `VITE_MAPTILER_STYLE`) al `.env` y a las variables de Vercel.
+3. `npm install` (suma la librería del mapa) y publicá.
+Sin la clave, la app sigue usando el mapa dibujado.
+
 ## Antes de regalarla
 - Las cajitas, la salida "La revancha", las fechas especiales y la ruleta vienen con **contenido de ejemplo**. Cambialo desde tu **Panel** (botón "Sacar" en la cola) y cargá el tuyo.
 - Los audios se suben desde el Panel eligiendo el tipo "Un audio" y adjuntando el archivo.
 
 ## Pendiente (segunda etapa)
 - Notificaciones push al celular (hoy los avisos aparecen al abrir la app, en vivo).
-- Mapa real con búsqueda por dirección (MapTiler, plan gratis).
